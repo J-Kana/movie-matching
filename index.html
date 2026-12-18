@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Кино на двоих</title>
+<meta name="theme-color" content="#121018">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Кино">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --bg:#121018; --panel:#1c1925; --panel2:#272333; --line:#332e42; --text:#f1eef7; --muted:#958fa6;
+  --like:#3ccf8e; --nope:#ef5b6b; --accent:#e94f88; --gold:#f2c14e;
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
+button,input,select{font:inherit;color:inherit}
+header{flex:none;display:flex;align-items:center;justify-content:space-between;padding:calc(var(--safe-t) + 8px) 16px 8px;max-width:600px;width:100%;margin:0 auto}
+header h1{margin:0;font-size:19px}
+header small{color:var(--muted);font-size:12px}
+main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;width:100%;max-width:600px;margin:0 auto;padding:0 14px 14px}
+nav{flex:none;display:flex;justify-content:center;border-top:1px solid var(--line);background:#16131d;padding-bottom:var(--safe-b)}
+nav button{flex:1;max-width:150px;background:none;border:0;color:var(--muted);padding:9px 0 7px;font-size:11px;cursor:pointer;position:relative}
+nav button span{display:block;font-size:21px}
+nav button.on{color:var(--text)}
+nav .badge{position:absolute;top:4px;left:calc(50% + 6px);background:var(--accent);color:#fff;border-radius:9px;font-size:10px;min-width:18px;padding:1px 5px;font-weight:700}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:13px;margin:8px 0;background:var(--panel2);cursor:pointer;text-align:center;font-weight:600}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.danger{color:var(--nope)}
+.btn.small{display:inline-block;width:auto;padding:7px 12px;margin:0;font-size:13px}
+a.btn{color:var(--text);text-decoration:none}
+.card-box{background:var(--panel);border-radius:16px;padding:14px;margin:10px 0}
+.card-box h3{margin:0 0 10px;font-size:14px;color:var(--muted);font-weight:500}
+.field{display:flex;flex-direction:column;gap:5px;margin:10px 0;font-size:12px;color:var(--muted)}
+.field input,.field select{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:11px;font-size:16px;user-select:text;-webkit-user-select:text}
+.row2{display:flex;gap:10px}.row2 .field{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{background:var(--panel2);border:1px solid transparent;border-radius:16px;padding:7px 12px;font-size:13px;cursor:pointer}
+.chips button.on{background:#e94f8833;border-color:var(--accent);color:#fff}
+.muted{color:var(--muted)}
+.center{text-align:center}
+.hero{padding:30px 6px 10px;text-align:center}
+.hero .big{font-size:56px}
+.hero h2{margin:8px 0 6px}
+/* swipe */
+.swipe{height:100%;display:flex;flex-direction:column}
+.fbar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);padding:2px 2px 8px}
+.fbar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stage{flex:1;position:relative;min-height:300px}
+.film{position:absolute;inset:0;border-radius:20px;overflow:hidden;background:var(--panel2);box-shadow:0 10px 30px #0008;touch-action:pan-y;cursor:grab;transition:transform .25s ease}
+.film.next{transform:scale(.95) translateY(10px);filter:brightness(.7)}
+.film img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.film .info{position:absolute;left:0;right:0;bottom:0;padding:60px 16px 16px;background:linear-gradient(transparent,#000d 35%,#000f)}
+.film h2{margin:0;font-size:22px;line-height:1.15}
+.film .orig{font-size:12px;color:#ffffffa0;margin-top:2px}
+.film .meta{font-size:13px;color:#ffffffd0;margin-top:6px}
+.film .meta b{color:var(--gold)}
+.film .ov{font-size:13px;color:#ffffffc0;margin:8px 0 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.film.open .info{max-height:75%;overflow:auto}
+.film.open .ov{-webkit-line-clamp:unset;display:block}
+.film .more{font-size:11px;color:#ffffff80;margin-top:4px}
+.stamp{position:absolute;top:26px;padding:4px 12px;border:4px solid;border-radius:10px;font-size:28px;font-weight:900;opacity:0;letter-spacing:2px}
+.stamp.like{left:20px;color:var(--like);transform:rotate(-14deg)}
+.stamp.nope{right:20px;color:var(--nope);transform:rotate(14deg)}
+.hot{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#000a;border-radius:14px;padding:4px 10px;font-size:12px}
+.actions{flex:none;display:flex;justify-content:center;align-items:center;gap:16px;padding:12px 0 4px}
+.actions button{border:0;border-radius:50%;background:var(--panel);box-shadow:0 4px 14px #0006;cursor:pointer;display:grid;place-items:center}
+.actions .s{width:46px;height:46px;font-size:18px}
+.actions .l{width:64px;height:64px;font-size:28px}
+.actions #nope{color:var(--nope)} .actions #like{color:var(--like)}
+.actions button:disabled{opacity:.3}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;text-align:center;color:var(--muted);padding:20px}
+.empty .big{font-size:48px;margin-bottom:8px}
+.spin{width:34px;height:34px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp 1s linear infinite;margin-bottom:12px}
+@keyframes sp{to{transform:rotate(360deg)}}
+/* lists */
+.mlist{display:flex;flex-direction:column;gap:10px}
+.m{display:flex;gap:12px;background:var(--panel);border-radius:14px;padding:10px;align-items:stretch}
+.m img{width:78px;height:117px;object-fit:cover;border-radius:10px;flex:none;background:var(--panel2)}
+.m .b{flex:1;min-width:0;display:flex;flex-direction:column}
+.m .t{font-weight:700}
+.m .s{font-size:12px;color:var(--muted);margin-top:2px}
+.m .ov{font-size:12px;color:#ffffffb0;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.m .acts{display:flex;gap:6px;margin-top:auto;padding-top:8px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.grid div{cursor:pointer}
+.grid img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;display:block;background:var(--panel2)}
+.grid small{display:block;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px}
+/* overlay */
+.overlay{position:fixed;inset:0;background:#000c;z-index:50;display:flex;align-items:center;justify-content:center;padding:24px;animation:fade .2s}
+.match{background:var(--panel);border-radius:22px;padding:22px;max-width:340px;width:100%;text-align:center;animation:pop .35s cubic-bezier(.2,1.4,.4,1)}
+.match h2{margin:0 0 4px;font-size:26px}
+.match img{width:150px;border-radius:12px;margin:12px 0;box-shadow:0 10px 30px #000a}
+@keyframes fade{from{opacity:0}} @keyframes pop{from{transform:scale(.7);opacity:0}}
+.toast{position:fixed;left:50%;top:calc(var(--safe-t) + 10px);transform:translateX(-50%);background:#3a3450;padding:9px 16px;border-radius:20px;z-index:60;font-size:13px;animation:fade .2s;box-shadow:0 6px 20px #0007;max-width:92vw}
+.link{background:var(--panel2);border-radius:10px;padding:10px;font-size:12px;word-break:break-all;user-select:text;-webkit-user-select:text;margin:8px 0}
+</style>
+</head>
+<body>
+<header><div><h1>🍿 Кино на двоих</h1><small id="who"></small></div><div id="hdr"></div></header>
+<main id="main"></main>
+<nav id="nav" hidden>
+  <button data-tab="swipe" class="on"><span>🎬</span>Подбор</button>
+  <button data-tab="matches"><span>💞</span>Совпадения<i class="badge" id="badge" hidden></i></button>
+  <button data-tab="filters"><span>🎛️</span>Фильтры</button>
+  <button data-tab="room"><span>👥</span>Комната</button>
+</nav>
+<script src="config.js"></script>
+<script type="module">
+const CFG = window.CONFIG || {};
+const YEAR = new Date().getFullYear();
+const MIN_YEAR = 2000;
+const $ = (s, r=document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const IMG = (p, w='w500') => p ? `https://image.tmdb.org/t/p/${w}${p}` : '';
+const shuffle = a => { for (let i=a.length-1;i>0;i--){ const j=Math.random()*(i+1)|0; [a[i],a[j]]=[a[j],a[i]]; } return a; };
+const main = $('#main');
+function toast(msg){ document.querySelectorAll('.toast').forEach(t=>t.remove()); const t=document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(),2200); }
+
+/* ---------- хранилище комнаты: Firebase или локально ---------- */
+async function firebaseStore(conf){
+  const V = '10.12.2';
+  const {initializeApp} = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
+  const fs = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-firestore.js`);
+  const db = fs.getFirestore(initializeApp(conf));
+  const ref = id => fs.doc(db, 'rooms', id);
+  return {
+    sync: true,
+    async get(id){ const s = await fs.getDoc(ref(id)); return s.exists() ? s.data() : null; },
+    async create(id, d){ await fs.setDoc(ref(id), d); },
+    watch(id, cb, err){ return fs.onSnapshot(ref(id), s => cb(s.exists() ? s.data() : null), err); },
+    async update(id, p){
+      const u = {};
+      for (const [k,v] of Object.entries(p.set||{})) u[k] = v;
+      for (const [k,v] of Object.entries(p.add||{})) u[k] = fs.arrayUnion(...v);
+      for (const [k,v] of Object.entries(p.remove||{})) u[k] = fs.arrayRemove(...v);
+      await fs.updateDoc(ref(id), u);
+    }
+  };
+}
+function localStore(){
+  const K = id => 'kino.room.' + id, subs = {};
+  const read = id => JSON.parse(localStorage.getItem(K(id)) || 'null');
+  const bc = 'BroadcastChannel' in window ? new BroadcastChannel('kino') : null;
+  const emit = id => (subs[id]||[]).forEach(cb => cb(read(id)));
+  if (bc) bc.onmessage = e => emit(e.data);
+  const write = (id, d) => { localStorage.setItem(K(id), JSON.stringify(d)); emit(id); bc?.postMessage(id); };
+  const setPath = (o, path, v) => { const ks = path.split('.'); let x = o; for (const k of ks.slice(0,-1)) x = (x[k] ??= {}); x[ks.at(-1)] = v; };
+  return {
+    sync: false,
+    async get(id){ return read(id); },
+    async create(id, d){ write(id, d); },
+    watch(id, cb){ (subs[id] ||= []).push(cb); setTimeout(() => cb(read(id))); return () => {}; },
+    async update(id, p){
+      const d = read(id); if (!d) throw new Error('no room');
+      for (const [k,v] of Object.entries(p.set||{})) setPath(d, k, v);
+      for (const [k,v] of Object.entries(p.add||{})) { const a = d[k] ||= []; v.forEach(x => a.includes(x) || a.push(x)); }
+      for (const [k,v] of Object.entries(p.remove||{})) d[k] = (d[k]||[]).filter(x => !v.includes(x));
+      write(id, d);
+    }
+  };
+}
+
+/* ---------- TMDB ---------- */
+async function tmdb(path, params={}){
+  const key = CFG.tmdbKey, bearer = key.length > 40;
+  const u = new URL('https://api.themoviedb.org/3' + path);
+  if (!bearer) u.searchParams.set('api_key', key);
+  for (const [k,v] of Object.entries(params)) if (v !== '' && v != null) u.searchParams.set(k, v);
+  const r = await fetch(u, bearer ? {headers:{Authorization:'Bearer ' + key}} : {});
+  if (!r.ok) throw new Error(r.status === 401 ? 'Неверный ключ TMDB' : 'Ошибка TMDB ' + r.status);
+  return r.json();
+}
+let GENRES = JSON.parse(localStorage.getItem('kino.genres') || '{}');
+async function loadGenres(){
+  try { const d = await tmdb('/genre/movie/list', {language:'ru'}); GENRES = {}; d.genres.forEach(g => GENRES[g.id] = g.name[0].toUpperCase() + g.name.slice(1)); localStorage.setItem('kino.genres', JSON.stringify(GENRES)); render(); } catch(e) {}
+}
+const SORTS = {
+  known:   ['Случайно из известных', 'vote_count.desc', 500],
+  popular: ['Популярные сейчас', 'popularity.desc', 200],
+  top:     ['Лучший рейтинг', 'vote_average.desc', 1000],
+  new:     ['Новинки', 'primary_release_date.desc', 100],
+};
+const DEFAULT_FILTERS = {genres:[], from:MIN_YEAR, to:YEAR, minRating:6.5, sort:'known'};
+function discover(page){
+  const f = R.filters, s = SORTS[f.sort] || SORTS.known;
+  const today = new Date().toISOString().slice(0,10);
+  return tmdb('/discover/movie', {
+    language:'ru-RU', include_adult:false, include_video:false, page,
+    sort_by: s[1], 'vote_count.gte': s[2], 'vote_average.gte': f.minRating || '',
+    'primary_release_date.gte': `${Math.max(f.from, MIN_YEAR)}-01-01`,
+    'primary_release_date.lte': f.to >= YEAR ? today : `${f.to}-12-31`,
+    with_genres: (f.genres||[]).join('|'),
+  });
+}
+const toFilm = r => ({id:r.id, t:r.title, o:r.original_title !== r.title ? r.original_title : '', y:+(r.release_date||'0').slice(0,4), r:Math.round((r.vote_average||0)*10)/10, p:r.poster_path, g:r.genre_ids||[], ov:(r.overview||'').slice(0,600)});
+const matchesFilters = f => { const F = R.filters; return f.y >= Math.max(F.from, MIN_YEAR) && f.y <= F.to && f.r >= (F.minRating||0) && (!F.genres.length || f.g.some(g => F.genres.includes(g))); };
+const genreNames = ids => ids.map(id => GENRES[id]).filter(Boolean).slice(0,3).join(', ');
+
+/* ---------- состояние ---------- */
+let store, me, R = null, tab = 'swipe', unwatch = null;
+let deck = [], pageQueue = null, firstPage = null, loading = false, exhausted = false, loadErr = null, deckKey = '', undoStack = [];
+let prevMatches = null, dragging = false;
+const other = () => me.slot === 'a' ? 'b' : 'a';
+const myName = () => R?.names?.[me.slot] || 'Я';
+const partnerName = () => R?.names?.[other()] || 'партнёр';
+let S = {};  // наборы для быстрых проверок
+function normalize(d){
+  d.names ||= {a:'', b:''}; d.filters = {...DEFAULT_FILTERS, ...(d.filters||{})};
+  for (const k of ['likes_a','likes_b','nope_a','nope_b','seen']) d[k] ||= [];
+  d.films ||= {};
+  return d;
+}
+function recompute(){
+  S.mine = new Set([...R['likes_'+me.slot], ...R['nope_'+me.slot], ...R.seen]);
+  S.seen = new Set(R.seen);
+  const b = new Set(R.likes_b);
+  S.matches = R.likes_a.filter(id => b.has(id) && !S.seen.has(id) && R.films[id]);
+}
+
+/* ---------- запуск ---------- */
+async function boot(){
+  if (!CFG.tmdbKey) return renderNoConfig();
+  try { store = CFG.firebase?.apiKey ? await firebaseStore(CFG.firebase) : localStore(); }
+  catch(e){ main.innerHTML = `<div class="empty"><div class="big">⚠️</div>Не удалось подключиться к Firebase.<br><small>${esc(e.message)}</small></div>`; return; }
+  if (!Object.keys(GENRES).length) loadGenres(); else setTimeout(loadGenres, 3000);
+  const code = new URLSearchParams(location.search).get('room');
+  me = JSON.parse(localStorage.getItem('kino.me') || 'null');
+  if (code && (!me || me.room !== code)) return renderJoin(code);
+  if (code) history.replaceState(null, '', location.pathname);
+  if (!me) return renderWelcome();
+  enterRoom();
+}
+function renderNoConfig(){
+  main.innerHTML = `<div class="hero"><div class="big">🔑</div><h2>Нужно подключить базу фильмов</h2><p class="muted">Открой файл <b>config.js</b> и впиши ключ TMDB (и настройки Firebase для синхронизации).</p></div>`;
+}
+function renderWelcome(){
+  $('#nav').hidden = true; $('#who').textContent = '';
+  main.innerHTML = `<div class="hero"><div class="big">🍿</div><h2>Выбирайте кино вдвоём</h2>
+    <p class="muted">Каждый свайпает фильмы у себя: вправо — хочу, влево — нет. В «Совпадениях» остаются только те, что хотите оба.</p></div>
+    <div class="card-box"><label class="field">Как тебя зовут?<input id="nm" maxlength="20" placeholder="Имя"></label>
+    <button class="btn primary" id="create">Создать комнату</button>
+    <p class="muted center" style="font-size:12px;margin:6px 0 0">Если партнёр уже создал комнату — просто открой его ссылку-приглашение.</p></div>
+    ${store.sync ? '' : '<p class="muted center" style="font-size:12px">⚠️ Синхронизация не настроена: всё хранится только на этом устройстве.</p>'}`;
+  $('#create').onclick = async () => {
+    const name = $('#nm').value.trim(); if (!name) return toast('Впиши имя');
+    const room = [...crypto.getRandomValues(new Uint8Array(12))].map(b => (b % 36).toString(36)).join('') + Date.now().toString(36).slice(-4);
+    $('#create').disabled = true;
+    try {
+      await store.create(room, normalize({v:1, created:Date.now(), names:{a:name, b:''}}));
+      me = {room, slot:'a'}; localStorage.setItem('kino.me', JSON.stringify(me));
+      tab = 'room'; enterRoom();
+    } catch(e){ toast('Не получилось создать: ' + e.message); $('#create').disabled = false; }
+  };
+}
+async function renderJoin(code){
+  $('#nav').hidden = true;
+  main.innerHTML = `<div class="empty"><div class="spin"></div>Открываю комнату…</div>`;
+  let d; try { d = await store.get(code); } catch(e){ d = undefined; }
+  if (!d){ main.innerHTML = `<div class="empty"><div class="big">🤷</div>${d===undefined?'Нет связи с сервером.':'Комната не найдена.'}<br><button class="btn" style="width:auto;margin-top:14px" id="home">На главную</button></div>`; $('#home').onclick = () => { history.replaceState(null,'',location.pathname); boot(); }; return; }
+  const names = d.names || {};
+  const join = slot => { me = {room:code, slot}; localStorage.setItem('kino.me', JSON.stringify(me)); history.replaceState(null,'',location.pathname); tab = 'swipe'; enterRoom(); };
+  if (!names.b){
+    main.innerHTML = `<div class="hero"><div class="big">💌</div><h2>${esc(names.a)} зовёт выбирать кино</h2><p class="muted">Свайпайте фильмы — останутся только те, что хотите оба.</p></div>
+      <div class="card-box"><label class="field">Как тебя зовут?<input id="nm" maxlength="20" placeholder="Имя"></label><button class="btn primary" id="go">Присоединиться</button>
+      <button class="btn" id="isA" style="font-weight:500">Я — ${esc(names.a)}</button></div>`;
+    $('#go').onclick = async () => { const n = $('#nm').value.trim(); if (!n) return toast('Впиши имя'); await store.update(code, {set:{'names.b': n}}); join('b'); };
+    $('#isA').onclick = () => join('a');
+  } else {
+    main.innerHTML = `<div class="hero"><div class="big">👋</div><h2>Кто ты?</h2></div><div class="card-box"><button class="btn primary" id="a">${esc(names.a)}</button><button class="btn primary" id="b">${esc(names.b)}</button></div>`;
+    $('#a').onclick = () => join('a'); $('#b').onclick = () => join('b');
+  }
+}
+function enterRoom(){
+  unwatch?.(); R = null; prevMatches = null; deckKey = '';
+  $('#nav').hidden = false;
+  main.innerHTML = `<div class="empty"><div class="spin"></div>Загружаю…</div>`;
+  unwatch = store.watch(me.room, d => {
+    if (!d){ localStorage.removeItem('kino.me'); me = null; toast('Комната не найдена'); return renderWelcome(); }
+    R = normalize(d); recompute();
+    const now = new Set(S.matches);
+    if (prevMatches) { const fresh = S.matches.find(id => !prevMatches.has(id)); if (fresh) celebrate(R.films[fresh]); }
+    prevMatches = now;
+    if (!dragging) render(true);
+  }, e => toast('Нет доступа к комнате: ' + e.code));
+}
+
+/* ---------- отрисовка ---------- */
+function render(fromSync){
+  if (!R) return;
+  $('#who').textContent = `${myName()} + ${R.names[other()] || '…ждём партнёра'}`;
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const bd = $('#badge'); bd.hidden = !S.matches.length; bd.textContent = S.matches.length;
+  if (tab === 'swipe') renderSwipe();
+  else if (fromSync && tab === 'filters') return; // не сбиваем выбор фильтров во время редактирования
+  else ({matches:renderMatches, filters:renderFilters, room:renderRoom})[tab]();
+}
+document.querySelectorAll('#nav button').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); main.scrollTop = 0; });
+
+function filterSummary(){
+  const f = R.filters;
+  const g = f.genres.length ? f.genres.map(id => GENRES[id]).filter(Boolean).join(', ') : 'Все жанры';
+  return `${g} · ${f.from}–${f.to} · ⭐ ${f.minRating}+`;
+}
+function ensureDeck(){
+  const key = JSON.stringify(R.filters) + '|' + (R.resetAt || 0);
+  if (key !== deckKey){ deckKey = key; deck = []; pageQueue = null; firstPage = null; exhausted = false; loadErr = null; undoStack = []; }
+  deck = deck.filter(f => !S.mine.has(f.id));
+  // фильмы, которые уже хочет партнёр, показываем пораньше — так совпадения находятся быстрее
+  const ids = new Set(deck.map(f => f.id));
+  const hot = R['likes_'+other()].filter(id => !S.mine.has(id) && !ids.has(id) && R.films[id] && matchesFilters(R.films[id])).map(id => ({...R.films[id], id}));
+  if (hot.length) deck.splice(deck.length ? 1 : 0, 0, ...shuffle(hot));
+  if (loading || exhausted || loadErr || deck.length >= 6) return;
+  loadMore(key);
+}
+async function loadMore(key){
+  loading = true;
+  try {
+    for (let tries = 0; deck.length < 6 && tries < 5; tries++){
+      if (!pageQueue){
+        firstPage = await discover(1); if (key !== deckKey) return;
+        const total = Math.min(firstPage.total_pages || 1, 100);
+        pageQueue = [...Array(total)].map((_, i) => i + 1);
+        if (R.filters.sort === 'known') shuffle(pageQueue);
+      }
+      const p = pageQueue.shift();
+      if (p == null){ exhausted = true; break; }
+      const data = p === 1 && firstPage ? firstPage : await discover(p);
+      if (key !== deckKey) return;
+      const ids = new Set(deck.map(f => f.id));
+      let add = data.results.filter(r => r.poster_path && !S.mine.has(r.id) && !ids.has(r.id)).map(toFilm).filter(f => f.y >= MIN_YEAR);
+      if (R.filters.sort === 'known') shuffle(add);
+      deck.push(...add);
+    }
+  } catch(e){ loadErr = e.message; }
+  finally { loading = false; if (key === deckKey && tab === 'swipe' && !dragging) renderSwipe(); }
+}
+function filmCard(f, top){
+  const hot = R['likes_'+other()].includes(f.id);
+  return `<div class="film ${top?'top':'next'}" data-id="${f.id}">
+    <img src="${IMG(f.p)}" alt="">
+    ${top && hot ? `<div class="hot">🔥 Возможное совпадение</div>` : ''}
+    <div class="stamp like">ХОЧУ</div><div class="stamp nope">НЕТ</div>
+    <div class="info"><h2>${esc(f.t)}</h2>${f.o?`<div class="orig">${esc(f.o)}</div>`:''}
+      <div class="meta">${f.y} · <b>⭐ ${f.r}</b>${f.g.length?' · '+esc(genreNames(f.g)):''}</div>
+      ${f.ov?`<p class="ov">${esc(f.ov)}</p><div class="more">нажми, чтобы прочитать описание</div>`:''}</div></div>`;
+}
+function renderSwipe(){
+  ensureDeck();
+  const c = deck[0];
+  let stage;
+  if (c) stage = (deck[1] ? filmCard(deck[1], false) : '') + filmCard(c, true);
+  else if (loadErr) stage = `<div class="empty"><div class="big">⚠️</div>${esc(loadErr)}<button class="btn" id="retry" style="width:auto;margin-top:12px">Повторить</button></div>`;
+  else if (exhausted) stage = `<div class="empty"><div class="big">🎞️</div>По этим фильтрам фильмы закончились.<button class="btn primary" id="gof" style="width:auto;margin-top:12px">Поменять фильтры</button></div>`;
+  else stage = `<div class="empty"><div class="spin"></div>Подбираю фильмы…</div>`;
+  main.innerHTML = `<div class="swipe"><div class="fbar"><span>${esc(filterSummary())}</span><button class="btn small" id="gof2">Фильтры</button></div>
+    <div class="stage">${stage}</div>
+    <div class="actions"><button class="s" id="undo" title="Вернуть" ${undoStack.length?'':'disabled'}>↩︎</button><button class="l" id="nope" ${c?'':'disabled'}>✕</button><button class="s" id="seen" title="Уже смотрели" ${c?'':'disabled'}>👁</button><button class="l" id="like" ${c?'':'disabled'}>❤</button></div>
+    <div class="center muted" style="font-size:11px;padding-bottom:4px">👁 — уже смотрели, больше не покажем</div></div>`;
+  $('#gof2').onclick = () => { tab = 'filters'; render(); };
+  const gof = $('#gof'); if (gof) gof.onclick = () => { tab = 'filters'; render(); };
+  const rt = $('#retry'); if (rt) rt.onclick = () => { loadErr = null; renderSwipe(); };
+  $('#undo').onclick = undo;
+  const top = $('.film.top');
+  if (top){
+    bindDrag(top);
+    $('#nope').onclick = () => fly(top, -1, 'nope');
+    $('#like').onclick = () => fly(top, 1, 'like');
+    $('#seen').onclick = () => { dragging = true; top.style.transform = 'translateY(-120%) scale(.8)'; setTimeout(() => act('seen'), 200); };
+  }
+}
+function bindDrag(el){
+  let sx, sy, dx = 0, moved = false, id = null;
+  const st = (n, o) => el.querySelector('.stamp.' + n).style.opacity = o;
+  el.addEventListener('pointerdown', e => { id = e.pointerId; sx = e.clientX; sy = e.clientY; dx = 0; moved = false; el.style.transition = 'none'; });
+  el.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    dx = e.clientX - sx; const dy = e.clientY - sy;
+    if (!moved && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) { moved = true; dragging = true; el.setPointerCapture(id); }
+    if (!moved) return;
+    el.style.transform = `translate(${dx}px, ${dy * .15}px) rotate(${dx / 18}deg)`;
+    st('like', Math.max(0, Math.min(1, dx / 90))); st('nope', Math.max(0, Math.min(1, -dx / 90)));
+  });
+  const end = e => {
+    if (e.pointerId !== id) return; id = null; dragging = false; el.style.transition = '';
+    if (moved && dx > 100) return fly(el, 1, 'like');
+    if (moved && dx < -100) return fly(el, -1, 'nope');
+    el.style.transform = ''; st('like', 0); st('nope', 0);
+    if (!moved && e.type === 'pointerup') el.classList.toggle('open');
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+function fly(el, dir, kind){
+  dragging = true;
+  el.style.transition = 'transform .25s ease-in';
+  el.style.transform = `translate(${dir * window.innerWidth * 1.3}px, 40px) rotate(${dir * 30}deg)`;
+  el.querySelector('.stamp.' + (dir > 0 ? 'like' : 'nope')).style.opacity = 1;
+  setTimeout(() => act(kind), 200);
+}
+async function act(kind){
+  dragging = false;
+  const f = deck.shift(); if (!f) return;
+  const field = kind === 'seen' ? 'seen' : (kind === 'like' ? 'likes_' : 'nope_') + me.slot;
+  undoStack.push({f, field}); if (undoStack.length > 30) undoStack.shift();
+  const {id, ...meta} = f;
+  const patch = {add:{[field]:[f.id]}};
+  if (kind !== 'nope') patch.set = {['films.' + f.id]: meta};
+  S.mine.add(f.id);
+  renderSwipe();
+  try { await store.update(me.room, patch); }
+  catch(e){ toast('Нет связи — выбор не сохранился'); undoStack.pop(); S.mine.delete(f.id); deck.unshift(f); renderSwipe(); }
+}
+async function undo(){
+  const u = undoStack.pop(); if (!u) return;
+  S.mine.delete(u.f.id); deck.unshift(u.f); renderSwipe();
+  try { await store.update(me.room, {remove:{[u.field]:[u.f.id]}}); } catch(e){ toast('Нет связи'); }
+}
+function celebrate(f){
+  if (!f) return;
+  document.querySelectorAll('.overlay').forEach(o => o.remove());
+  const o = document.createElement('div'); o.className = 'overlay';
+  o.innerHTML = `<div class="match"><div style="font-size:40px">🎉</div><h2>Совпадение!</h2><div class="muted">Вы оба хотите посмотреть</div>
+    ${f.p ? `<img src="${IMG(f.p,'w342')}" alt="">` : ''}<div style="font-weight:700;font-size:18px">${esc(f.t)}</div><div class="muted" style="font-size:13px">${f.y} · ⭐ ${f.r}</div>
+    <button class="btn primary" id="seeM" style="margin-top:16px">Смотреть совпадения</button><button class="btn" id="cont">Выбирать дальше</button></div>`;
+  document.body.appendChild(o);
+  if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
+  o.querySelector('#seeM').onclick = () => { o.remove(); tab = 'matches'; render(); };
+  o.querySelector('#cont').onclick = () => o.remove();
+  o.onclick = e => { if (e.target === o) o.remove(); };
+}
+
+/* ---------- совпадения ---------- */
+const ytLink = f => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(`${f.t} ${f.y} трейлер`);
+function renderMatches(){
+  const list = [...S.matches].reverse().map(id => ({...R.films[id], id}));
+  let h = `<div class="card-box" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><div><b style="font-size:18px">💞 ${list.length}</b> <span class="muted">${plural(list.length,'совпадение','совпадения','совпадений')}</span></div><button class="btn small danger" id="reset">🗑 Сбросить выбор</button></div>`;
+  if (!list.length) h += `<div class="empty" style="height:auto;padding:50px 20px"><div class="big">🎬</div>Пока нет общих фильмов.<br>Свайпайте вдвоём — здесь появятся фильмы, которые хотите оба.</div>`;
+  else h += `<div class="mlist">${list.map(f => `<div class="m"><img src="${IMG(f.p,'w185')}" alt=""><div class="b"><div class="t">${esc(f.t)}</div><div class="s">${f.y} · ⭐ ${f.r}${f.g?.length?' · '+esc(genreNames(f.g)):''}</div>${f.ov?`<div class="ov">${esc(f.ov)}</div>`:''}
+      <div class="acts"><button class="btn small" data-seen="${f.id}">✅ Посмотрели</button><a class="btn small" href="${ytLink(f)}" target="_blank" rel="noopener" style="text-decoration:none">▶︎ Трейлер</a><button class="btn small" data-drop="${f.id}" title="Убрать">✕</button></div></div></div>`).join('')}</div>`;
+  const mine = R['likes_'+me.slot].filter(id => !S.seen.has(id) && !S.matches.includes(id)).length;
+  if (mine) h += `<p class="muted center" style="font-size:12px;margin-top:14px">Ты хочешь ещё ${mine} ${plural(mine,'фильм','фильма','фильмов')}, которые ${esc(partnerName())} пока не выбрал(а).</p>`;
+  main.innerHTML = h;
+  $('#reset').onclick = resetAll;
+  main.querySelectorAll('[data-seen]').forEach(b => b.onclick = async () => { await store.update(me.room, {add:{seen:[+b.dataset.seen]}}); toast('Отмечено как просмотренное'); });
+  main.querySelectorAll('[data-drop]').forEach(b => b.onclick = async () => { if (!confirm('Убрать фильм из твоих «хочу»? Совпадение исчезнет.')) return; await store.update(me.room, {remove:{['likes_'+me.slot]:[+b.dataset.drop]}}); });
+}
+const plural = (n, a, b, c) => { const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c; };
+async function resetAll(){
+  if (!confirm('Сбросить все выборы?\n\nЛайки, «нет» и совпадения удалятся у вас обоих — можно выбирать заново. Просмотренные фильмы останутся скрытыми.')) return;
+  const keep = {}; R.seen.forEach(id => { if (R.films[id]) keep[id] = R.films[id]; });
+  try { await store.update(me.room, {set:{likes_a:[], likes_b:[], nope_a:[], nope_b:[], films:keep, resetAt:Date.now()}}); undoStack = []; prevMatches = new Set(); toast('Выбор сброшен — начинаем заново'); }
+  catch(e){ toast('Не получилось: ' + e.message); }
+}
+
+/* ---------- фильтры (общие на двоих) ---------- */
+function renderFilters(){
+  const f = structuredClone(R.filters);
+  const years = []; for (let y = YEAR; y >= MIN_YEAR; y--) years.push(y);
+  const draw = () => {
+    main.innerHTML = `<div class="card-box"><h3>Жанры <span style="font-size:12px">(можно несколько)</span></h3><div class="chips">
+      <button data-g="" class="${f.genres.length?'':'on'}">Все</button>${Object.entries(GENRES).map(([id,n]) => `<button data-g="${id}" class="${f.genres.includes(+id)?'on':''}">${esc(n)}</button>`).join('')}</div></div>
+      <div class="card-box"><div class="row2"><label class="field">Год с<select id="from">${years.map(y=>`<option ${y===f.from?'selected':''}>${y}</option>`).join('')}</select></label>
+      <label class="field">по<select id="to">${years.map(y=>`<option ${y===f.to?'selected':''}>${y}</option>`).join('')}</select></label></div>
+      <label class="field">Рейтинг не ниже<select id="rt">${[0,5,6,6.5,7,7.5,8].map(r=>`<option value="${r}" ${r===f.minRating?'selected':''}>${r?'⭐ '+r:'Любой'}</option>`).join('')}</select></label>
+      <label class="field">Порядок<select id="srt">${Object.entries(SORTS).map(([k,v])=>`<option value="${k}" ${k===f.sort?'selected':''}>${v[0]}</option>`).join('')}</select></label></div>
+      <button class="btn primary" id="apply">Применить для нас обоих</button><button class="btn" id="def">Сбросить фильтры</button>
+      <p class="muted center" style="font-size:12px">Фильтры общие: ${esc(partnerName())} увидит те же фильмы.</p>`;
+    main.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
+      const id = +b.dataset.g;
+      if (!b.dataset.g) f.genres = []; else f.genres = f.genres.includes(id) ? f.genres.filter(x => x !== id) : [...f.genres, id];
+      const st = main.scrollTop; draw(); main.scrollTop = st;
+    });
+    $('#from').onchange = e => f.from = +e.target.value; $('#to').onchange = e => f.to = +e.target.value;
+    $('#rt').onchange = e => f.minRating = +e.target.value; $('#srt').onchange = e => f.sort = e.target.value;
+    $('#apply').onclick = async () => {
+      if (f.from > f.to) [f.from, f.to] = [f.to, f.from];
+      try { await store.update(me.room, {set:{filters:f}}); tab = 'swipe'; render(); toast('Фильтры применены'); } catch(e){ toast('Нет связи'); }
+    };
+    $('#def').onclick = () => { Object.assign(f, structuredClone(DEFAULT_FILTERS)); draw(); };
+  };
+  if (!Object.keys(GENRES).length) loadGenres();
+  draw();
+}
+
+/* ---------- комната ---------- */
+function renderRoom(){
+  const link = location.origin + location.pathname + '?room=' + me.room;
+  const seen = [...R.seen].reverse().filter(id => R.films[id]);
+  main.innerHTML = `<div class="card-box"><h3>Участники</h3><div>👤 ${esc(R.names.a)}${me.slot==='a'?' (ты)':''}</div><div>👤 ${R.names.b ? esc(R.names.b) + (me.slot==='b'?' (ты)':'') : '<span class="muted">ещё не присоединился(лась)</span>'}</div></div>
+    <div class="card-box"><h3>Пригласить</h3><div class="muted" style="font-size:13px">Отправь эту ссылку — по ней откроется ваша общая комната.</div><div class="link">${esc(link)}</div>
+      <button class="btn primary" id="share">Отправить ссылку</button>
+      ${store.sync ? '' : '<div class="muted" style="font-size:12px">⚠️ Синхронизация не настроена — ссылка сработает только на этом устройстве.</div>'}</div>
+    <div class="card-box"><h3>Выбор</h3><div class="muted" style="font-size:13px">Сбросить все лайки и «нет» у вас обоих, чтобы выбрать заново (например, под настроение и другой жанр). Просмотренные останутся скрытыми.</div>
+      <button class="btn danger" id="reset">🗑 Сбросить все выборы</button></div>
+    <div class="card-box"><h3>Уже смотрели · ${seen.length}</h3>${seen.length ? `<div class="grid">${seen.map(id => { const f = R.films[id]; return `<div data-unseen="${id}"><img src="${IMG(f.p,'w185')}" alt=""><small>${esc(f.t)}</small></div>`; }).join('')}</div><div class="muted" style="font-size:12px;margin-top:8px">Нажми на постер, чтобы вернуть фильм в подбор.</div>` : '<div class="muted" style="font-size:13px">Здесь будут фильмы, отмеченные 👁 или «Посмотрели».</div>'}</div>
+    ${store.sync ? '' : `<button class="btn" id="switch">🔁 Сменить пользователя (сейчас: ${esc(myName())})</button>`}
+    <button class="btn" id="leave" style="font-weight:500;color:var(--muted)">Выйти из комнаты на этом устройстве</button>`;
+  $('#share').onclick = async () => {
+    const text = `${myName()} зовёт выбирать кино вместе 🍿`;
+    if (navigator.share) { try { await navigator.share({title:'Кино на двоих', text, url:link}); } catch(e){} }
+    else { try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована'); } catch(e){ toast('Скопируй ссылку вручную'); } }
+  };
+  $('#reset').onclick = resetAll;
+  main.querySelectorAll('[data-unseen]').forEach(d => d.onclick = async () => { const f = R.films[d.dataset.unseen]; if (!confirm(`Вернуть «${f.t}» в подбор?`)) return; await store.update(me.room, {remove:{seen:[+d.dataset.unseen]}}); });
+  const sw = $('#switch'); if (sw) sw.onclick = () => { me.slot = other(); localStorage.setItem('kino.me', JSON.stringify(me)); deckKey = ''; undoStack = []; prevMatches = null; recompute(); prevMatches = new Set(S.matches); render(); toast('Теперь выбирает ' + myName()); };
+  $('#leave').onclick = () => { if (!confirm('Выйти из комнаты? Выборы сохранятся, вернуться можно по ссылке-приглашению.')) return; localStorage.removeItem('kino.me'); unwatch?.(); me = null; R = null; renderWelcome(); };
+}
+
+boot();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then(r => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(()=>{}); }));
+</script>
+</body>
+</html>
