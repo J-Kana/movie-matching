@@ -97,6 +97,9 @@ a.btn{color:var(--text);text-decoration:none}
 .overlay{position:fixed;inset:0;background:#000c;z-index:50;display:flex;align-items:center;justify-content:center;padding:24px;animation:fade .2s}
 .match{background:var(--panel);border-radius:22px;padding:22px;max-width:340px;width:100%;text-align:center;animation:pop .35s cubic-bezier(.2,1.4,.4,1)}
 .match h2{margin:0 0 4px;font-size:26px}
+.mrow{display:flex;justify-content:center;gap:6px;margin:12px 0}
+.mrow img{width:64px!important;margin:0!important;border-radius:8px}
+.new{background:var(--accent);color:#fff;font-size:10px;font-weight:800;border-radius:6px;padding:1px 5px;vertical-align:2px}
 .match img{width:150px;border-radius:12px;margin:12px 0;box-shadow:0 10px 30px #000a}
 @keyframes fade{from{opacity:0}} @keyframes pop{from{transform:scale(.7);opacity:0}}
 .toast{position:fixed;left:50%;top:calc(var(--safe-t) + 10px);transform:translateX(-50%);background:#3a3450;padding:9px 16px;border-radius:20px;z-index:60;font-size:13px;animation:fade .2s;box-shadow:0 6px 20px #0007;max-width:92vw}
@@ -174,7 +177,11 @@ async function tmdb(path, params={}){
   const u = new URL('https://api.themoviedb.org/3' + path);
   if (!bearer) u.searchParams.set('api_key', key);
   for (const [k,v] of Object.entries(params)) if (v !== '' && v != null) u.searchParams.set(k, v);
-  const r = await fetch(u, bearer ? {headers:{Authorization:'Bearer ' + key}} : {});
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 15000);
+  let r;
+  try { r = await fetch(u, {signal:ctl.signal, ...(bearer ? {headers:{Authorization:'Bearer ' + key}} : {})}); }
+  catch(e){ throw new Error(e.name === 'AbortError' ? 'Фильмы долго не грузятся — проверь интернет' : 'Нет связи с базой фильмов'); }
+  finally { clearTimeout(tm); }
   if (!r.ok) throw new Error(r.status === 401 ? 'Неверный ключ TMDB' : 'Ошибка TMDB ' + r.status);
   return r.json();
 }
@@ -206,7 +213,7 @@ const genreNames = ids => ids.map(id => GENRES[id]).filter(Boolean).slice(0,3).j
 
 /* ---------- состояние ---------- */
 let store, me, R = null, tab = 'swipe', unwatch = null;
-let deck = [], pageQueue = null, firstPage = null, loading = false, exhausted = false, loadErr = null, deckKey = '', undoStack = [];
+let deck = [], pageQueue = null, firstPage = null, loading = false, loadingKey = null, exhausted = false, loadErr = null, deckKey = '', undoStack = [];
 let prevMatches = null, dragging = false;
 const other = () => me.slot === 'a' ? 'b' : 'a';
 const myName = () => R?.names?.[me.slot] || 'Я';
@@ -278,15 +285,27 @@ async function renderJoin(code){
     $('#a').onclick = () => join('a'); $('#b').onclick = () => join('b');
   }
 }
+const viewedKey = () => 'kino.viewed.' + me.room;
+const saveViewed = () => localStorage.setItem(viewedKey(), JSON.stringify([...viewed]));
+let viewed = null;
 function enterRoom(){
-  unwatch?.(); R = null; prevMatches = null; deckKey = '';
+  unwatch?.(); R = null; prevMatches = null; deckKey = ''; viewed = null;
   $('#nav').hidden = false;
   main.innerHTML = `<div class="empty"><div class="spin"></div>Загружаю…</div>`;
   unwatch = store.watch(me.room, d => {
     if (!d){ localStorage.removeItem('kino.me'); me = null; toast('Комната не найдена'); return renderWelcome(); }
     R = normalize(d); recompute();
     const now = new Set(S.matches);
-    if (prevMatches) { const fresh = S.matches.find(id => !prevMatches.has(id)); if (fresh) celebrate(R.films[fresh]); }
+    if (!viewed) { // первый снимок комнаты: что из совпадений я ещё не видел
+      const saved = localStorage.getItem(viewedKey());
+      viewed = new Set(saved ? JSON.parse(saved) : S.matches);   // при первом запуске новой версии старые совпадения считаем просмотренными
+      if (!saved) saveViewed();
+      const missed = S.matches.filter(id => !viewed.has(id));
+      if (missed.length) celebrate(missed, true);
+    } else if (prevMatches) {
+      const fresh = S.matches.filter(id => !prevMatches.has(id));
+      if (fresh.length) celebrate(fresh);
+    }
     prevMatches = now;
     if (!dragging) render(true);
   }, e => toast('Нет доступа к комнате: ' + e.code));
@@ -311,17 +330,20 @@ function filterSummary(){
 }
 function ensureDeck(){
   const key = JSON.stringify(R.filters) + '|' + (R.resetAt || 0);
-  if (key !== deckKey){ deckKey = key; deck = []; pageQueue = null; firstPage = null; exhausted = false; loadErr = null; undoStack = []; }
+  if (key !== deckKey){
+    if (deckKey && R.filtersBy && R.filtersBy !== me.slot) toast(`${partnerName()} поменял(а) фильтры`);
+    deckKey = key; deck = []; pageQueue = null; firstPage = null; exhausted = false; loadErr = null; undoStack = [];
+  }
   deck = deck.filter(f => !S.mine.has(f.id));
   // фильмы, которые уже хочет партнёр, показываем пораньше — так совпадения находятся быстрее
   const ids = new Set(deck.map(f => f.id));
   const hot = R['likes_'+other()].filter(id => !S.mine.has(id) && !ids.has(id) && R.films[id] && matchesFilters(R.films[id])).map(id => ({...R.films[id], id}));
   if (hot.length) deck.splice(deck.length ? 1 : 0, 0, ...shuffle(hot));
-  if (loading || exhausted || loadErr || deck.length >= 6) return;
+  if ((loading && loadingKey === key) || exhausted || loadErr || deck.length >= 6) return;
   loadMore(key);
 }
 async function loadMore(key){
-  loading = true;
+  loading = true; loadingKey = key;
   try {
     for (let tries = 0; deck.length < 6 && tries < 5; tries++){
       if (!pageQueue){
@@ -340,8 +362,12 @@ async function loadMore(key){
       deck.push(...add);
     }
   } catch(e){ loadErr = e.message; }
-  finally { loading = false; if (key === deckKey && tab === 'swipe' && !dragging) renderSwipe(); }
+  finally {
+    if (loadingKey === key) { loading = false; loadingKey = null; }
+    if (tab === 'swipe') redrawSoon();   // перерисовываем в любом случае — даже если фильтры успели поменяться
+  }
 }
+function redrawSoon(){ if (tab !== 'swipe') return; if (dragging) setTimeout(redrawSoon, 250); else renderSwipe(); }
 function filmCard(f, top){
   const hot = R['likes_'+other()].includes(f.id);
   return `<div class="film ${top?'top':'next'}" data-id="${f.id}">
@@ -353,6 +379,7 @@ function filmCard(f, top){
       ${f.ov?`<p class="ov">${esc(f.ov)}</p><div class="more">нажми, чтобы прочитать описание</div>`:''}</div></div>`;
 }
 function renderSwipe(){
+  dragging = false;
   ensureDeck();
   const c = deck[0];
   let stage;
@@ -373,7 +400,7 @@ function renderSwipe(){
     bindDrag(top);
     $('#nope').onclick = () => fly(top, -1, 'nope');
     $('#like').onclick = () => fly(top, 1, 'like');
-    $('#seen').onclick = () => { dragging = true; top.style.transform = 'translateY(-120%) scale(.8)'; setTimeout(() => act('seen'), 200); };
+    $('#seen').onclick = () => { if (top.dataset.gone) return; top.dataset.gone = 1; dragging = true; top.style.transform = 'translateY(-120%) scale(.8)'; setTimeout(() => act('seen'), 200); };
   }
 }
 function bindDrag(el){
@@ -398,6 +425,7 @@ function bindDrag(el){
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }
 function fly(el, dir, kind){
+  if (el.dataset.gone) return; el.dataset.gone = 1;
   dragging = true;
   el.style.transition = 'transform .25s ease-in';
   el.style.transform = `translate(${dir * window.innerWidth * 1.3}px, 40px) rotate(${dir * 30}deg)`;
@@ -422,12 +450,20 @@ async function undo(){
   S.mine.delete(u.f.id); deck.unshift(u.f); renderSwipe();
   try { await store.update(me.room, {remove:{[u.field]:[u.f.id]}}); } catch(e){ toast('Нет связи'); }
 }
-function celebrate(f){
-  if (!f) return;
-  document.querySelectorAll('.overlay').forEach(o => o.remove());
-  const o = document.createElement('div'); o.className = 'overlay';
-  o.innerHTML = `<div class="match"><div style="font-size:40px">🎉</div><h2>Совпадение!</h2><div class="muted">Вы оба хотите посмотреть</div>
-    ${f.p ? `<img src="${IMG(f.p,'w342')}" alt="">` : ''}<div style="font-weight:700;font-size:18px">${esc(f.t)}</div><div class="muted" style="font-size:13px">${f.y} · ⭐ ${f.r}</div>
+function celebrate(ids, missed){
+  const films = ids.map(id => R.films[id] && {...R.films[id], id}).filter(Boolean);
+  if (!films.length) return;
+  // если окно уже открыто — добавляем к нему, а не показываем новое поверх
+  const prev = document.querySelector('.overlay[data-ids]');
+  if (prev) { const old = JSON.parse(prev.dataset.ids); prev.remove(); return celebrate([...new Set([...old, ...ids])], prev.dataset.missed === '1'); }
+  const o = document.createElement('div'); o.className = 'overlay'; o.dataset.ids = JSON.stringify(films.map(f => f.id)); o.dataset.missed = missed ? '1' : '';
+  const one = films.length === 1, f = films[0];
+  const title = missed ? `Пока тебя не было: ${films.length} ${plural(films.length,'новое совпадение','новых совпадения','новых совпадений')}`
+    : one ? 'Совпадение!' : `${films.length} ${plural(films.length,'новое совпадение','новых совпадения','новых совпадений')}!`;
+  o.innerHTML = `<div class="match"><div style="font-size:40px">🎉</div><h2 style="${missed?'font-size:20px':''}">${title}</h2><div class="muted">Вы оба хотите посмотреть</div>
+    ${one ? `${f.p ? `<img src="${IMG(f.p,'w342')}" alt="">` : ''}<div style="font-weight:700;font-size:18px">${esc(f.t)}</div><div class="muted" style="font-size:13px">${f.y} · ⭐ ${f.r}</div>`
+      : `<div class="mrow">${films.slice(0,4).map(x => `<img src="${IMG(x.p,'w185')}" alt="">`).join('')}</div>
+         <div style="font-size:14px;text-align:left;margin-top:6px">${films.slice(0,5).map(x => `• <b>${esc(x.t)}</b> <span class="muted">${x.y}</span>`).join('<br>')}${films.length > 5 ? `<br><span class="muted">и ещё ${films.length - 5}</span>` : ''}</div>`}
     <button class="btn primary" id="seeM" style="margin-top:16px">Смотреть совпадения</button><button class="btn" id="cont">Выбирать дальше</button></div>`;
   document.body.appendChild(o);
   if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
@@ -442,11 +478,12 @@ function renderMatches(){
   const list = [...S.matches].reverse().map(id => ({...R.films[id], id}));
   let h = `<div class="card-box" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><div><b style="font-size:18px">💞 ${list.length}</b> <span class="muted">${plural(list.length,'совпадение','совпадения','совпадений')}</span></div><button class="btn small danger" id="reset">🗑 Сбросить выбор</button></div>`;
   if (!list.length) h += `<div class="empty" style="height:auto;padding:50px 20px"><div class="big">🎬</div>Пока нет общих фильмов.<br>Свайпайте вдвоём — здесь появятся фильмы, которые хотите оба.</div>`;
-  else h += `<div class="mlist">${list.map(f => `<div class="m"><img src="${IMG(f.p,'w185')}" alt=""><div class="b"><div class="t">${esc(f.t)}</div><div class="s">${f.y} · ⭐ ${f.r}${f.g?.length?' · '+esc(genreNames(f.g)):''}</div>${f.ov?`<div class="ov">${esc(f.ov)}</div>`:''}
+  else h += `<div class="mlist">${list.map(f => `<div class="m"><img src="${IMG(f.p,'w185')}" alt=""><div class="b"><div class="t">${viewed && !viewed.has(f.id) ? '<span class="new">NEW</span> ' : ''}${esc(f.t)}</div><div class="s">${f.y} · ⭐ ${f.r}${f.g?.length?' · '+esc(genreNames(f.g)):''}</div>${f.ov?`<div class="ov">${esc(f.ov)}</div>`:''}
       <div class="acts"><button class="btn small" data-seen="${f.id}">✅ Посмотрели</button><a class="btn small" href="${ytLink(f)}" target="_blank" rel="noopener" style="text-decoration:none">▶︎ Трейлер</a><button class="btn small" data-drop="${f.id}" title="Убрать">✕</button></div></div></div>`).join('')}</div>`;
   const mine = R['likes_'+me.slot].filter(id => !S.seen.has(id) && !S.matches.includes(id)).length;
   if (mine) h += `<p class="muted center" style="font-size:12px;margin-top:14px">Ты хочешь ещё ${mine} ${plural(mine,'фильм','фильма','фильмов')}, которые ${esc(partnerName())} пока не выбрал(а).</p>`;
   main.innerHTML = h;
+  if (viewed) { S.matches.forEach(id => viewed.add(id)); saveViewed(); }
   $('#reset').onclick = resetAll;
   main.querySelectorAll('[data-seen]').forEach(b => b.onclick = async () => { await store.update(me.room, {add:{seen:[+b.dataset.seen]}}); toast('Отмечено как просмотренное'); });
   main.querySelectorAll('[data-drop]').forEach(b => b.onclick = async () => { if (!confirm('Убрать фильм из твоих «хочу»? Совпадение исчезнет.')) return; await store.update(me.room, {remove:{['likes_'+me.slot]:[+b.dataset.drop]}}); });
@@ -481,7 +518,7 @@ function renderFilters(){
     $('#rt').onchange = e => f.minRating = +e.target.value; $('#srt').onchange = e => f.sort = e.target.value;
     $('#apply').onclick = async () => {
       if (f.from > f.to) [f.from, f.to] = [f.to, f.from];
-      try { await store.update(me.room, {set:{filters:f}}); tab = 'swipe'; render(); toast('Фильтры применены'); } catch(e){ toast('Нет связи'); }
+      try { await store.update(me.room, {set:{filters:f, filtersBy:me.slot}}); tab = 'swipe'; render(); toast('Фильтры применены'); } catch(e){ toast('Нет связи'); }
     };
     $('#def').onclick = () => { Object.assign(f, structuredClone(DEFAULT_FILTERS)); draw(); };
   };
