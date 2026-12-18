@@ -26,6 +26,7 @@ header{flex:none;display:flex;align-items:center;justify-content:space-between;p
 header h1{margin:0;font-size:19px}
 header small{color:var(--muted);font-size:12px}
 main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;width:100%;max-width:600px;margin:0 auto;padding:0 14px 14px}
+nav[hidden]{display:none}
 nav{flex:none;display:flex;justify-content:center;border-top:1px solid var(--line);background:#16131d;padding-bottom:var(--safe-b)}
 nav button{flex:1;max-width:150px;background:none;border:0;color:var(--muted);padding:9px 0 7px;font-size:11px;cursor:pointer;position:relative}
 nav button span{display:block;font-size:21px}
@@ -120,6 +121,7 @@ a.btn{color:var(--text);text-decoration:none}
 const CFG = window.CONFIG || {};
 const YEAR = new Date().getFullYear();
 const MIN_YEAR = 2000;
+const SLOTS = 'abcdefghij'.split('');   // до 10 человек в комнате
 const $ = (s, r=document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const IMG = (p, w='w500') => p ? `https://image.tmdb.org/t/p/${w}${p}` : '';
@@ -145,6 +147,13 @@ async function firebaseStore(conf){
       for (const [k,v] of Object.entries(p.add||{})) u[k] = fs.arrayUnion(...v);
       for (const [k,v] of Object.entries(p.remove||{})) u[k] = fs.arrayRemove(...v);
       await fs.updateDoc(ref(id), u);
+    },
+    async claim(id, name){ // занять свободное место в комнате (атомарно — двое одновременно не займут одно место)
+      return fs.runTransaction(db, async tx => {
+        const s = await tx.get(ref(id)); if (!s.exists()) throw new Error('Комната не найдена');
+        const slot = SLOTS.find(k => !(s.data().names||{})[k]); if (!slot) throw new Error('В комнате уже ' + SLOTS.length + ' человек');
+        tx.update(ref(id), {['names.' + slot]: name}); return slot;
+      });
     }
   };
 }
@@ -167,6 +176,11 @@ function localStore(){
       for (const [k,v] of Object.entries(p.add||{})) { const a = d[k] ||= []; v.forEach(x => a.includes(x) || a.push(x)); }
       for (const [k,v] of Object.entries(p.remove||{})) d[k] = (d[k]||[]).filter(x => !v.includes(x));
       write(id, d);
+    },
+    async claim(id, name){
+      const d = read(id); if (!d) throw new Error('Комната не найдена');
+      const slot = SLOTS.find(k => !(d.names||{})[k]); if (!slot) throw new Error('В комнате уже ' + SLOTS.length + ' человек');
+      (d.names ||= {})[slot] = name; write(id, d); return slot;
     }
   };
 }
@@ -215,22 +229,38 @@ const genreNames = ids => ids.map(id => GENRES[id]).filter(Boolean).slice(0,3).j
 let store, me, R = null, tab = 'swipe', unwatch = null;
 let deck = [], pageQueue = null, firstPage = null, loading = false, loadingKey = null, exhausted = false, loadErr = null, deckKey = '', undoStack = [];
 let prevMatches = null, dragging = false;
-const other = () => me.slot === 'a' ? 'b' : 'a';
 const myName = () => R?.names?.[me.slot] || 'Я';
-const partnerName = () => R?.names?.[other()] || 'партнёр';
+const nameOf = k => R?.names?.[k] || 'кто-то';
+const listNames = ks => ks.map(nameOf).join(', ');
 let S = {};  // наборы для быстрых проверок
 function normalize(d){
-  d.names ||= {a:'', b:''}; d.filters = {...DEFAULT_FILTERS, ...(d.filters||{})};
-  for (const k of ['likes_a','likes_b','nope_a','nope_b','seen']) d[k] ||= [];
+  d.names ||= {}; d.filters = {...DEFAULT_FILTERS, ...(d.filters||{})}; d.mode ||= 'all';
+  for (const k of SLOTS) { d['likes_'+k] ||= []; d['nope_'+k] ||= []; }
+  d.seen ||= [];
   d.films ||= {};
   return d;
 }
+const likers = id => S.members.filter(k => S.likes[k].has(id));
+const together = () => S.members.length > 2 ? (R.mode === 'majority' ? 'Большинство хочет посмотреть' : 'Вы все хотите посмотреть') : 'Вы оба хотите посмотреть';
 function recompute(){
   S.mine = new Set([...R['likes_'+me.slot], ...R['nope_'+me.slot], ...R.seen]);
   S.seen = new Set(R.seen);
-  const b = new Set(R.likes_b);
-  S.matches = R.likes_a.filter(id => b.has(id) && !S.seen.has(id) && R.films[id]);
+  S.members = SLOTS.filter(k => R.names[k]);
+  S.likes = {}; S.count = new Map();
+  for (const k of S.members){ S.likes[k] = new Set(R['likes_'+k]); for (const id of S.likes[k]) S.count.set(id, (S.count.get(id)||0) + 1); }
+  const n = S.members.length;
+  S.need = n < 2 ? Infinity : R.mode === 'majority' ? Math.floor(n/2) + 1 : n;
+  S.matches = [...S.count].filter(([id, c]) => c >= S.need && !S.seen.has(id) && R.films[id]).map(([id]) => id);
 }
+
+/* ---------- мои комнаты на этом устройстве ---------- */
+let rooms = JSON.parse(localStorage.getItem('kino.rooms') || 'null');
+if (!rooms) { const old = JSON.parse(localStorage.getItem('kino.me') || 'null'); rooms = old ? [old] : []; }
+const saveRooms = () => { localStorage.setItem('kino.rooms', JSON.stringify(rooms)); localStorage.setItem('kino.me', JSON.stringify(me)); };
+function setMe(entry){ me = entry; const i = rooms.findIndex(r => r.room === entry.room); if (i >= 0) rooms[i] = {...rooms[i], ...entry}; else rooms.push(entry); me = rooms.find(r => r.room === entry.room); saveRooms(); }
+function forgetRoom(room){ rooms = rooms.filter(r => r.room !== room); me = null; saveRooms(); localStorage.removeItem('kino.viewed.' + room); }
+const roomTitle = () => R?.title || (S.members || []).map(nameOf).join(', ') || 'Комната';
+function openRoom(entry){ setMe(entry); tab = 'swipe'; undoStack = []; enterRoom(); }
 
 /* ---------- запуск ---------- */
 async function boot(){
@@ -240,8 +270,14 @@ async function boot(){
   if (!Object.keys(GENRES).length) loadGenres(); else setTimeout(loadGenres, 3000);
   const code = new URLSearchParams(location.search).get('room');
   me = JSON.parse(localStorage.getItem('kino.me') || 'null');
-  if (code && (!me || me.room !== code)) return renderJoin(code);
-  if (code) history.replaceState(null, '', location.pathname);
+  if (me && !rooms.some(r => r.room === me.room)) me = rooms[0] || null;
+  if (!me && rooms.length) me = rooms[0];
+  if (code){
+    const known = rooms.find(r => r.room === code);
+    history.replaceState(null, '', location.pathname);
+    if (!known) return renderJoin(code);
+    return openRoom(known);
+  }
   if (!me) return renderWelcome();
   enterRoom();
 }
@@ -249,41 +285,47 @@ function renderNoConfig(){
   main.innerHTML = `<div class="hero"><div class="big">🔑</div><h2>Нужно подключить базу фильмов</h2><p class="muted">Открой файл <b>config.js</b> и впиши ключ TMDB (и настройки Firebase для синхронизации).</p></div>`;
 }
 function renderWelcome(){
-  $('#nav').hidden = true; $('#who').textContent = '';
-  main.innerHTML = `<div class="hero"><div class="big">🍿</div><h2>Выбирайте кино вдвоём</h2>
-    <p class="muted">Каждый свайпает фильмы у себя: вправо — хочу, влево — нет. В «Совпадениях» остаются только те, что хотите оба.</p></div>
-    <div class="card-box"><label class="field">Как тебя зовут?<input id="nm" maxlength="20" placeholder="Имя"></label>
+  unwatch?.(); unwatch = null; R = null;
+  $('#nav').hidden = true; $('#who').textContent = ''; $('#hdr').innerHTML = '';
+  main.innerHTML = `<div class="hero"><div class="big">🍿</div><h2>Выбирайте кино вместе</h2>
+    <p class="muted">Каждый свайпает фильмы у себя: вправо — хочу, влево — нет. В «Совпадениях» остаются только те, что хотят все. Вдвоём или компанией до 10 человек.</p></div>
+    <div class="card-box"><label class="field">Название комнаты<input id="rt" maxlength="30" placeholder="Например: С женой, Семья, С Ерланом"></label>
+    <label class="field">Как тебя зовут?<input id="nm" maxlength="20" placeholder="Имя" value="${esc(localStorage.getItem('kino.name') || '')}"></label>
     <button class="btn primary" id="create">Создать комнату</button>
-    <p class="muted center" style="font-size:12px;margin:6px 0 0">Если партнёр уже создал комнату — просто открой его ссылку-приглашение.</p></div>
+    ${rooms.length ? '<button class="btn" id="back">← Назад к моим комнатам</button>' : ''}
+    <p class="muted center" style="font-size:12px;margin:6px 0 0">Если комнату уже создали — просто открой ссылку-приглашение.</p></div>
     ${store.sync ? '' : '<p class="muted center" style="font-size:12px">⚠️ Синхронизация не настроена: всё хранится только на этом устройстве.</p>'}`;
   $('#create').onclick = async () => {
     const name = $('#nm').value.trim(); if (!name) return toast('Впиши имя');
+    const title = $('#rt').value.trim();
+    localStorage.setItem('kino.name', name);
     const room = [...crypto.getRandomValues(new Uint8Array(12))].map(b => (b % 36).toString(36)).join('') + Date.now().toString(36).slice(-4);
     $('#create').disabled = true;
     try {
-      await store.create(room, normalize({v:1, created:Date.now(), names:{a:name, b:''}}));
-      me = {room, slot:'a'}; localStorage.setItem('kino.me', JSON.stringify(me));
-      tab = 'room'; enterRoom();
+      await store.create(room, normalize({v:2, created:Date.now(), title, names:{a:name}, mode:'all'}));
+      setMe({room, slot:'a', title}); tab = 'room'; enterRoom();
     } catch(e){ toast('Не получилось создать: ' + e.message); $('#create').disabled = false; }
   };
+  const bk = $('#back'); if (bk) bk.onclick = () => openRoom(me && rooms.some(r => r.room === me.room) ? me : rooms[0]);
 }
 async function renderJoin(code){
   $('#nav').hidden = true;
   main.innerHTML = `<div class="empty"><div class="spin"></div>Открываю комнату…</div>`;
   let d; try { d = await store.get(code); } catch(e){ d = undefined; }
-  if (!d){ main.innerHTML = `<div class="empty"><div class="big">🤷</div>${d===undefined?'Нет связи с сервером.':'Комната не найдена.'}<br><button class="btn" style="width:auto;margin-top:14px" id="home">На главную</button></div>`; $('#home').onclick = () => { history.replaceState(null,'',location.pathname); boot(); }; return; }
-  const names = d.names || {};
-  const join = slot => { me = {room:code, slot}; localStorage.setItem('kino.me', JSON.stringify(me)); history.replaceState(null,'',location.pathname); tab = 'swipe'; enterRoom(); };
-  if (!names.b){
-    main.innerHTML = `<div class="hero"><div class="big">💌</div><h2>${esc(names.a)} зовёт выбирать кино</h2><p class="muted">Свайпайте фильмы — останутся только те, что хотите оба.</p></div>
-      <div class="card-box"><label class="field">Как тебя зовут?<input id="nm" maxlength="20" placeholder="Имя"></label><button class="btn primary" id="go">Присоединиться</button>
-      <button class="btn" id="isA" style="font-weight:500">Я — ${esc(names.a)}</button></div>`;
-    $('#go').onclick = async () => { const n = $('#nm').value.trim(); if (!n) return toast('Впиши имя'); await store.update(code, {set:{'names.b': n}}); join('b'); };
-    $('#isA').onclick = () => join('a');
-  } else {
-    main.innerHTML = `<div class="hero"><div class="big">👋</div><h2>Кто ты?</h2></div><div class="card-box"><button class="btn primary" id="a">${esc(names.a)}</button><button class="btn primary" id="b">${esc(names.b)}</button></div>`;
-    $('#a').onclick = () => join('a'); $('#b').onclick = () => join('b');
-  }
+  if (!d){ main.innerHTML = `<div class="empty"><div class="big">🤷</div>${d===undefined?'Нет связи с сервером.':'Комната не найдена.'}<br><button class="btn" style="width:auto;margin-top:14px" id="home">На главную</button></div>`; $('#home').onclick = () => boot(); return; }
+  const names = d.names || {}, inRoom = SLOTS.filter(k => names[k]), free = inRoom.length < SLOTS.length;
+  const join = slot => openRoom({room:code, slot, title:d.title || ''});
+  main.innerHTML = `<div class="hero"><div class="big">💌</div><h2>${esc(names[inRoom[0]] || 'Друзья')} зовёт выбирать кино</h2>${d.title ? `<div style="font-weight:600;margin-bottom:6px">«${esc(d.title)}»</div>` : ''}
+      <p class="muted">В комнате: ${inRoom.map(k => esc(names[k])).join(', ')} (${inRoom.length} из ${SLOTS.length}). Свайпайте фильмы — останутся только те, что хотят все.</p></div>
+    <div class="card-box">${free ? `<label class="field">Как тебя зовут?<input id="nm" maxlength="20" placeholder="Имя" value="${esc(localStorage.getItem('kino.name') || '')}"></label><button class="btn primary" id="go">Присоединиться</button>` : '<div class="muted center">Комната заполнена.</div>'}
+      ${inRoom.length ? `<div class="muted" style="font-size:12px;margin:12px 0 4px">Уже в комнате? Выбери себя:</div><div class="chips">${inRoom.map(k => `<button data-me="${k}">${esc(names[k])}</button>`).join('')}</div>` : ''}</div>`;
+  if (free) $('#go').onclick = async () => {
+    const n = $('#nm').value.trim(); if (!n) return toast('Впиши имя');
+    $('#go').disabled = true;
+    localStorage.setItem('kino.name', n);
+    try { join(await store.claim(code, n)); } catch(e){ toast(e.message); $('#go').disabled = false; }
+  };
+  main.querySelectorAll('[data-me]').forEach(b => b.onclick = () => { if (confirm(`Войти как ${names[b.dataset.me]}?`)) join(b.dataset.me); });
 }
 const viewedKey = () => 'kino.viewed.' + me.room;
 const saveViewed = () => localStorage.setItem(viewedKey(), JSON.stringify([...viewed]));
@@ -293,8 +335,9 @@ function enterRoom(){
   $('#nav').hidden = false;
   main.innerHTML = `<div class="empty"><div class="spin"></div>Загружаю…</div>`;
   unwatch = store.watch(me.room, d => {
-    if (!d){ localStorage.removeItem('kino.me'); me = null; toast('Комната не найдена'); return renderWelcome(); }
+    if (!d){ forgetRoom(me.room); toast('Комната не найдена'); return rooms.length ? openRoom(rooms[0]) : renderWelcome(); }
     R = normalize(d); recompute();
+    if (me.title !== roomTitle()) setMe({...me, title: roomTitle()});
     const now = new Set(S.matches);
     if (!viewed) { // первый снимок комнаты: что из совпадений я ещё не видел
       const saved = localStorage.getItem(viewedKey());
@@ -314,7 +357,10 @@ function enterRoom(){
 /* ---------- отрисовка ---------- */
 function render(fromSync){
   if (!R) return;
-  $('#who').textContent = `${myName()} + ${R.names[other()] || '…ждём партнёра'}`;
+  $('#hdr').innerHTML = `<button class="btn small" id="rooms" style="max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🏠 ${esc(roomTitle())} ▾</button>`;
+  $('#rooms').onclick = roomsSheet;
+  const n = S.members.length;
+  $('#who').textContent = n < 2 ? `${myName()} · ждём остальных` : n <= 3 ? S.members.map(nameOf).join(' + ') : `${myName()} и ещё ${n - 1} · ${R.mode === 'majority' ? 'большинство' : 'все'}`;
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const bd = $('#badge'); bd.hidden = !S.matches.length; bd.textContent = S.matches.length;
   if (tab === 'swipe') renderSwipe();
@@ -331,14 +377,15 @@ function filterSummary(){
 function ensureDeck(){
   const key = JSON.stringify(R.filters) + '|' + (R.resetAt || 0);
   if (key !== deckKey){
-    if (deckKey && R.filtersBy && R.filtersBy !== me.slot) toast(`${partnerName()} поменял(а) фильтры`);
+    if (deckKey && R.filtersBy && R.filtersBy !== me.slot) toast(`${nameOf(R.filtersBy)} поменял(а) фильтры`);
     deckKey = key; deck = []; pageQueue = null; firstPage = null; exhausted = false; loadErr = null; undoStack = [];
   }
   deck = deck.filter(f => !S.mine.has(f.id));
   // фильмы, которые уже хочет партнёр, показываем пораньше — так совпадения находятся быстрее
   const ids = new Set(deck.map(f => f.id));
-  const hot = R['likes_'+other()].filter(id => !S.mine.has(id) && !ids.has(id) && R.films[id] && matchesFilters(R.films[id])).map(id => ({...R.films[id], id}));
-  if (hot.length) deck.splice(deck.length ? 1 : 0, 0, ...shuffle(hot));
+  const hot = shuffle([...S.count].filter(([id]) => !S.mine.has(id) && !ids.has(id) && R.films[id] && matchesFilters(R.films[id])))
+    .sort((a, b) => b[1] - a[1]).map(([id]) => ({...R.films[id], id}));   // сначала то, что хотят больше всего людей
+  if (hot.length) deck.splice(deck.length ? 1 : 0, 0, ...hot);
   if ((loading && loadingKey === key) || exhausted || loadErr || deck.length >= 6) return;
   loadMore(key);
 }
@@ -369,10 +416,11 @@ async function loadMore(key){
 }
 function redrawSoon(){ if (tab !== 'swipe') return; if (dragging) setTimeout(redrawSoon, 250); else renderSwipe(); }
 function filmCard(f, top){
-  const hot = R['likes_'+other()].includes(f.id);
+  const who = likers(f.id).filter(k => k !== me.slot);
+  const hot = who.length ? (S.members.length === 2 ? '🔥 Возможное совпадение' : `🔥 Хотят: ${esc(listNames(who))}`) : '';
   return `<div class="film ${top?'top':'next'}" data-id="${f.id}">
     <img src="${IMG(f.p)}" alt="">
-    ${top && hot ? `<div class="hot">🔥 Возможное совпадение</div>` : ''}
+    ${top && hot ? `<div class="hot">${hot}</div>` : ''}
     <div class="stamp like">ХОЧУ</div><div class="stamp nope">НЕТ</div>
     <div class="info"><h2>${esc(f.t)}</h2>${f.o?`<div class="orig">${esc(f.o)}</div>`:''}
       <div class="meta">${f.y} · <b>⭐ ${f.r}</b>${f.g.length?' · '+esc(genreNames(f.g)):''}</div>
@@ -460,7 +508,7 @@ function celebrate(ids, missed){
   const one = films.length === 1, f = films[0];
   const title = missed ? `Пока тебя не было: ${films.length} ${plural(films.length,'новое совпадение','новых совпадения','новых совпадений')}`
     : one ? 'Совпадение!' : `${films.length} ${plural(films.length,'новое совпадение','новых совпадения','новых совпадений')}!`;
-  o.innerHTML = `<div class="match"><div style="font-size:40px">🎉</div><h2 style="${missed?'font-size:20px':''}">${title}</h2><div class="muted">Вы оба хотите посмотреть</div>
+  o.innerHTML = `<div class="match"><div style="font-size:40px">🎉</div><h2 style="${missed?'font-size:20px':''}">${title}</h2><div class="muted">${together()}</div>
     ${one ? `${f.p ? `<img src="${IMG(f.p,'w342')}" alt="">` : ''}<div style="font-weight:700;font-size:18px">${esc(f.t)}</div><div class="muted" style="font-size:13px">${f.y} · ⭐ ${f.r}</div>`
       : `<div class="mrow">${films.slice(0,4).map(x => `<img src="${IMG(x.p,'w185')}" alt="">`).join('')}</div>
          <div style="font-size:14px;text-align:left;margin-top:6px">${films.slice(0,5).map(x => `• <b>${esc(x.t)}</b> <span class="muted">${x.y}</span>`).join('<br>')}${films.length > 5 ? `<br><span class="muted">и ещё ${films.length - 5}</span>` : ''}</div>`}
@@ -475,24 +523,24 @@ function celebrate(ids, missed){
 /* ---------- совпадения ---------- */
 const ytLink = f => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(`${f.t} ${f.y} трейлер`);
 function renderMatches(){
-  const list = [...S.matches].reverse().map(id => ({...R.films[id], id}));
+  const list = [...S.matches].reverse().map(id => ({...R.films[id], id, c:S.count.get(id)})).sort((a, b) => b.c - a.c);
   let h = `<div class="card-box" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><div><b style="font-size:18px">💞 ${list.length}</b> <span class="muted">${plural(list.length,'совпадение','совпадения','совпадений')}</span></div><button class="btn small danger" id="reset">🗑 Сбросить выбор</button></div>`;
-  if (!list.length) h += `<div class="empty" style="height:auto;padding:50px 20px"><div class="big">🎬</div>Пока нет общих фильмов.<br>Свайпайте вдвоём — здесь появятся фильмы, которые хотите оба.</div>`;
-  else h += `<div class="mlist">${list.map(f => `<div class="m"><img src="${IMG(f.p,'w185')}" alt=""><div class="b"><div class="t">${viewed && !viewed.has(f.id) ? '<span class="new">NEW</span> ' : ''}${esc(f.t)}</div><div class="s">${f.y} · ⭐ ${f.r}${f.g?.length?' · '+esc(genreNames(f.g)):''}</div>${f.ov?`<div class="ov">${esc(f.ov)}</div>`:''}
+  if (!list.length) h += `<div class="empty" style="height:auto;padding:50px 20px"><div class="big">🎬</div>Пока нет общих фильмов.<br>Свайпайте — здесь появятся фильмы, которые ${S.members.length > 2 ? (R.mode === 'majority' ? 'хочет большинство' : 'хотят все') : 'хотите оба'}.</div>`;
+  else h += `<div class="mlist">${list.map(f => `<div class="m"><img src="${IMG(f.p,'w185')}" alt=""><div class="b"><div class="t">${viewed && !viewed.has(f.id) ? '<span class="new">NEW</span> ' : ''}${esc(f.t)}</div><div class="s">${f.y} · ⭐ ${f.r}${f.g?.length?' · '+esc(genreNames(f.g)):''}</div>${S.members.length > 2 ? `<div class="s" style="color:var(--accent)">❤ ${f.c}/${S.members.length} · ${esc(listNames(likers(f.id)))}</div>` : ''}${f.ov?`<div class="ov">${esc(f.ov)}</div>`:''}
       <div class="acts"><button class="btn small" data-seen="${f.id}">✅ Посмотрели</button><a class="btn small" href="${ytLink(f)}" target="_blank" rel="noopener" style="text-decoration:none">▶︎ Трейлер</a><button class="btn small" data-drop="${f.id}" title="Убрать">✕</button></div></div></div>`).join('')}</div>`;
   const mine = R['likes_'+me.slot].filter(id => !S.seen.has(id) && !S.matches.includes(id)).length;
-  if (mine) h += `<p class="muted center" style="font-size:12px;margin-top:14px">Ты хочешь ещё ${mine} ${plural(mine,'фильм','фильма','фильмов')}, которые ${esc(partnerName())} пока не выбрал(а).</p>`;
+  if (mine) h += `<p class="muted center" style="font-size:12px;margin-top:14px">Ты хочешь ещё ${mine} ${plural(mine,'фильм','фильма','фильмов')}, которые пока не набрали совпадение.</p>`;
   main.innerHTML = h;
   if (viewed) { S.matches.forEach(id => viewed.add(id)); saveViewed(); }
   $('#reset').onclick = resetAll;
   main.querySelectorAll('[data-seen]').forEach(b => b.onclick = async () => { await store.update(me.room, {add:{seen:[+b.dataset.seen]}}); toast('Отмечено как просмотренное'); });
-  main.querySelectorAll('[data-drop]').forEach(b => b.onclick = async () => { if (!confirm('Убрать фильм из твоих «хочу»? Совпадение исчезнет.')) return; await store.update(me.room, {remove:{['likes_'+me.slot]:[+b.dataset.drop]}}); });
+  main.querySelectorAll('[data-drop]').forEach(b => b.onclick = async () => { if (!confirm('Убрать фильм из твоих «хочу»? Совпадение может исчезнуть.')) return; await store.update(me.room, {remove:{['likes_'+me.slot]:[+b.dataset.drop]}}); });
 }
 const plural = (n, a, b, c) => { const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c; };
 async function resetAll(){
-  if (!confirm('Сбросить все выборы?\n\nЛайки, «нет» и совпадения удалятся у вас обоих — можно выбирать заново. Просмотренные фильмы останутся скрытыми.')) return;
+  if (!confirm('Сбросить все выборы?\n\nЛайки, «нет» и совпадения удалятся у всех в комнате — можно выбирать заново. Просмотренные фильмы останутся скрытыми.')) return;
   const keep = {}; R.seen.forEach(id => { if (R.films[id]) keep[id] = R.films[id]; });
-  try { await store.update(me.room, {set:{likes_a:[], likes_b:[], nope_a:[], nope_b:[], films:keep, resetAt:Date.now()}}); undoStack = []; prevMatches = new Set(); toast('Выбор сброшен — начинаем заново'); }
+  try { await store.update(me.room, {set:{...Object.fromEntries(SLOTS.flatMap(k => [['likes_'+k, []], ['nope_'+k, []]])), films:keep, resetAt:Date.now()}}); undoStack = []; prevMatches = new Set(); toast('Выбор сброшен — начинаем заново'); }
   catch(e){ toast('Не получилось: ' + e.message); }
 }
 
@@ -508,7 +556,7 @@ function renderFilters(){
       <label class="field">Рейтинг не ниже<select id="rt">${[0,5,6,6.5,7,7.5,8].map(r=>`<option value="${r}" ${r===f.minRating?'selected':''}>${r?'⭐ '+r:'Любой'}</option>`).join('')}</select></label>
       <label class="field">Порядок<select id="srt">${Object.entries(SORTS).map(([k,v])=>`<option value="${k}" ${k===f.sort?'selected':''}>${v[0]}</option>`).join('')}</select></label></div>
       <button class="btn primary" id="apply">Применить для нас обоих</button><button class="btn" id="def">Сбросить фильтры</button>
-      <p class="muted center" style="font-size:12px">Фильтры общие: ${esc(partnerName())} увидит те же фильмы.</p>`;
+      <p class="muted center" style="font-size:12px">Фильтры общие для всей комнаты — все увидят те же фильмы.</p>`;
     main.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
       const id = +b.dataset.g;
       if (!b.dataset.g) f.genres = []; else f.genres = f.genres.includes(id) ? f.genres.filter(x => x !== id) : [...f.genres, id];
@@ -527,27 +575,54 @@ function renderFilters(){
 }
 
 /* ---------- комната ---------- */
+function roomsSheet(){
+  document.querySelectorAll('.overlay').forEach(o => o.remove());
+  const o = document.createElement('div'); o.className = 'overlay'; o.style.alignItems = 'flex-start'; o.style.paddingTop = 'calc(var(--safe-t) + 60px)';
+  o.innerHTML = `<div class="match" style="text-align:left;animation:fade .15s"><h2 style="font-size:18px;margin-bottom:10px">Мои комнаты</h2>
+    ${rooms.map(r => `<button class="btn" data-room="${r.room}" style="text-align:left;${r.room === me.room ? 'outline:2px solid var(--accent)' : ''}">🏠 ${esc(r.title || 'Комната')}</button>`).join('')}
+    <button class="btn primary" id="newRoom">＋ Новая комната</button></div>`;
+  document.body.appendChild(o);
+  o.onclick = e => { if (e.target === o) o.remove(); };
+  o.querySelectorAll('[data-room]').forEach(b => b.onclick = () => { o.remove(); if (b.dataset.room !== me.room) openRoom(rooms.find(r => r.room === b.dataset.room)); });
+  o.querySelector('#newRoom').onclick = () => { o.remove(); renderWelcome(); };
+}
 function renderRoom(){
   const link = location.origin + location.pathname + '?room=' + me.room;
   const seen = [...R.seen].reverse().filter(id => R.films[id]);
-  main.innerHTML = `<div class="card-box"><h3>Участники</h3><div>👤 ${esc(R.names.a)}${me.slot==='a'?' (ты)':''}</div><div>👤 ${R.names.b ? esc(R.names.b) + (me.slot==='b'?' (ты)':'') : '<span class="muted">ещё не присоединился(лась)</span>'}</div></div>
-    <div class="card-box"><h3>Пригласить</h3><div class="muted" style="font-size:13px">Отправь эту ссылку — по ней откроется ваша общая комната.</div><div class="link">${esc(link)}</div>
+  const n = S.members.length;
+  main.innerHTML = `<div class="card-box"><h3>Название комнаты</h3><div style="display:flex;gap:8px"><input id="title" class="field" style="flex:1;margin:0;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:16px;user-select:text;-webkit-user-select:text" maxlength="30" value="${esc(R.title || '')}" placeholder="${esc(S.members.map(nameOf).join(', '))}"><button class="btn small" id="saveT">Сохранить</button></div></div>
+    <div class="card-box"><h3>Участники · ${n} из ${SLOTS.length}</h3>
+      ${S.members.map(k => `<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0"><span>👤 ${esc(nameOf(k))}${k === me.slot ? ' <span class="muted">(ты)</span>' : ''} <span class="muted" style="font-size:12px">· ❤ ${R['likes_'+k].length}</span></span>${k !== me.slot ? `<button class="btn small" data-kick="${k}" style="padding:4px 10px">✕</button>` : ''}</div>`).join('')}
+      ${n < 2 ? '<div class="muted" style="font-size:13px;margin-top:6px">Пригласи кого-нибудь по ссылке ниже — совпадения появятся, когда вас будет хотя бы двое.</div>' : ''}</div>
+    ${n > 2 ? `<div class="card-box"><h3>Совпадение, когда фильм хотят</h3><div class="chips"><button data-mode="all" class="${R.mode !== 'majority' ? 'on' : ''}">Все (${n} из ${n})</button><button data-mode="majority" class="${R.mode === 'majority' ? 'on' : ''}">Большинство (${Math.floor(n/2) + 1} из ${n})</button></div></div>` : ''}
+    <div class="card-box"><h3>Пригласить</h3><div class="muted" style="font-size:13px">Отправь эту ссылку — по ней можно присоединиться к этой комнате (до ${SLOTS.length} человек).</div><div class="link">${esc(link)}</div>
       <button class="btn primary" id="share">Отправить ссылку</button>
       ${store.sync ? '' : '<div class="muted" style="font-size:12px">⚠️ Синхронизация не настроена — ссылка сработает только на этом устройстве.</div>'}</div>
-    <div class="card-box"><h3>Выбор</h3><div class="muted" style="font-size:13px">Сбросить все лайки и «нет» у вас обоих, чтобы выбрать заново (например, под настроение и другой жанр). Просмотренные останутся скрытыми.</div>
+    <div class="card-box"><h3>Выбор</h3><div class="muted" style="font-size:13px">Сбросить все лайки и «нет» у всех в комнате, чтобы выбрать заново (например, под настроение и другой жанр). Просмотренные останутся скрытыми.</div>
       <button class="btn danger" id="reset">🗑 Сбросить все выборы</button></div>
     <div class="card-box"><h3>Уже смотрели · ${seen.length}</h3>${seen.length ? `<div class="grid">${seen.map(id => { const f = R.films[id]; return `<div data-unseen="${id}"><img src="${IMG(f.p,'w185')}" alt=""><small>${esc(f.t)}</small></div>`; }).join('')}</div><div class="muted" style="font-size:12px;margin-top:8px">Нажми на постер, чтобы вернуть фильм в подбор.</div>` : '<div class="muted" style="font-size:13px">Здесь будут фильмы, отмеченные 👁 или «Посмотрели».</div>'}</div>
+    <button class="btn" id="newRoom">＋ Создать ещё одну комнату</button>
     ${store.sync ? '' : `<button class="btn" id="switch">🔁 Сменить пользователя (сейчас: ${esc(myName())})</button>`}
-    <button class="btn" id="leave" style="font-weight:500;color:var(--muted)">Выйти из комнаты на этом устройстве</button>`;
+    <button class="btn" id="leave" style="font-weight:500;color:var(--muted)">Убрать эту комнату с устройства</button>`;
+  $('#saveT').onclick = async () => { try { await store.update(me.room, {set:{title: $('#title').value.trim()}}); toast('Название сохранено'); } catch(e){ toast('Нет связи'); } };
   $('#share').onclick = async () => {
-    const text = `${myName()} зовёт выбирать кино вместе 🍿`;
+    const text = `${myName()} зовёт выбирать кино вместе${R.title ? ` («${R.title}»)` : ''} 🍿`;
     if (navigator.share) { try { await navigator.share({title:'Кино на двоих', text, url:link}); } catch(e){} }
     else { try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована'); } catch(e){ toast('Скопируй ссылку вручную'); } }
   };
+  main.querySelectorAll('[data-mode]').forEach(b => b.onclick = async () => { try { await store.update(me.room, {set:{mode: b.dataset.mode}}); } catch(e){ toast('Нет связи'); } });
+  main.querySelectorAll('[data-kick]').forEach(b => b.onclick = async () => {
+    const k = b.dataset.kick; if (!confirm(`Убрать ${nameOf(k)} из комнаты? Его/её лайки удалятся. Вернуться можно по ссылке.`)) return;
+    try { await store.update(me.room, {set:{['names.'+k]:'', ['likes_'+k]:[], ['nope_'+k]:[]}}); } catch(e){ toast('Нет связи'); }
+  });
   $('#reset').onclick = resetAll;
+  $('#newRoom').onclick = renderWelcome;
   main.querySelectorAll('[data-unseen]').forEach(d => d.onclick = async () => { const f = R.films[d.dataset.unseen]; if (!confirm(`Вернуть «${f.t}» в подбор?`)) return; await store.update(me.room, {remove:{seen:[+d.dataset.unseen]}}); });
-  const sw = $('#switch'); if (sw) sw.onclick = () => { me.slot = other(); localStorage.setItem('kino.me', JSON.stringify(me)); deckKey = ''; undoStack = []; prevMatches = null; recompute(); prevMatches = new Set(S.matches); render(); toast('Теперь выбирает ' + myName()); };
-  $('#leave').onclick = () => { if (!confirm('Выйти из комнаты? Выборы сохранятся, вернуться можно по ссылке-приглашению.')) return; localStorage.removeItem('kino.me'); unwatch?.(); me = null; R = null; renderWelcome(); };
+  const sw = $('#switch'); if (sw) sw.onclick = () => { const m = S.members; setMe({...me, slot: m[(m.indexOf(me.slot) + 1) % m.length]}); deckKey = ''; undoStack = []; recompute(); prevMatches = new Set(S.matches); render(); toast('Теперь выбирает ' + myName()); };
+  $('#leave').onclick = () => {
+    if (!confirm('Убрать эту комнату с этого телефона? Сама комната и выборы останутся — вернуться можно по ссылке-приглашению.')) return;
+    forgetRoom(me.room); rooms.length ? openRoom(rooms[0]) : renderWelcome();
+  };
 }
 
 boot();
